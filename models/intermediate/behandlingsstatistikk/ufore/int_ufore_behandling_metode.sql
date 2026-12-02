@@ -108,13 +108,13 @@ kravlinje_behandling_metode as (
         antall_av_bruker,
         case
             when antall_av_system > 0 and antall_av_saksbehandler > 0
-                then 'DELAUTOMATISK'
+                then 'DEL_AUTO'
             when antall_av_system > 0
-                then 'AUTOMATISK'
+                then 'AUTO'
             when antall_av_saksbehandler > 0
-                then 'MANUELL'
+                then 'MAN'
             when antall_av_system = 0 and antall_av_saksbehandler = 0 and antall_av_bruker > 0
-                then 'AUTOMATISK'
+                then 'AUTO'
         end as behandling_metode
 
     from kravlinje_s_opprettet_av
@@ -130,9 +130,9 @@ krav_behandling_av as (
         sum(antall_av_system) as antall_kravlinje_s_av_system,
         sum(antall_av_saksbehandler) as antall_kravlinje_s_av_saksbehandler,
         sum(antall_av_bruker) as antall_kravlinje_s_av_bruker,
-        count(case when behandling_metode = 'AUTOMATISK' then 1 end) as antall_auto_kravlinjer,
-        count(case when behandling_metode = 'DELAUTOMATISK' then 1 end) as antall_delauto_kravlinjer,
-        count(case when behandling_metode = 'MANUELL' then 1 end) as antall_man_kravlinjer
+        count(case when behandling_metode = 'AUTO' then 1 end) as antall_auto_kravlinjer,
+        count(case when behandling_metode = 'DEL_AUTO' then 1 end) as antall_delauto_kravlinjer,
+        count(case when behandling_metode = 'MAN' then 1 end) as antall_man_kravlinjer
 
     from kravlinje_behandling_metode
 
@@ -154,13 +154,13 @@ krav_behandling_metoder as (
         kba.antall_man_kravlinjer,
         case
             when kba.antall_delauto_kravlinjer > 0
-                then 'DELAUTOMATISK'
+                then 'DEL_AUTO'
             when kba.antall_auto_kravlinjer > 0 and kba.antall_man_kravlinjer > 0
-                then 'DELAUTOMATISK'
+                then 'DEL_AUTO'
             when kba.antall_auto_kravlinjer > 0 and kba.antall_man_kravlinjer = 0
-                then 'AUTOMATISK'
+                then 'AUTO'
             when kba.antall_man_kravlinjer > 0 and kba.antall_auto_kravlinjer = 0
-                then 'MANUELL'
+                then 'MAN'
             else 'UKJENT'
         end as behandling_metode
     from krav_behandling_av kba
