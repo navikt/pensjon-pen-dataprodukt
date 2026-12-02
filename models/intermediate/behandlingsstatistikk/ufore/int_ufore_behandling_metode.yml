@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: int_ufore_behandling_metode
+    description: Utledning av behandling_metode av uføre kravhoder basert på endringer i kravlinjestatus.
+    columns:
+      - name: kravhode_id
+        tests:
+          - unique
+          - not_null
+      - name: siste_dato_endret
+        description: Siste datoen en kravlinjestatus ble endret.
+        tests:
+          - not_null
+      - name: kjoretidspunkt
+        description: Tidspunkt for kjøring av modellen hvor raden ble opprettet/oppdatert.
+        tests:
+          - not_null
+      - name: behandling_metode
+        description: Metode for behandling av kravhodet. Enten AUTOMATISK, DELAUTOMATISK eller MANUELL.
+        tests:
+          - not_null
+      - name: kravhode_opprettet_av
+        description: Hvem som opprettet kravhodet.
+      - name: kravhode_opprettet_av_kode
+        description: Kode for hvem som opprettet kravhodet. Enten SAKSBEHANDLER, BRUKER eller SYSTEM.
+      - name: antall_kravlinjer
+        description: Antall kravlinjer for kravhodet.
+      - name: antall_kravlinje_s_av_system
+        description: Antall kravlinjestatusendringer opprettet av system.
+      - name: antall_kravlinje_s_av_saksbehandler
+        description: Antall kravlinjestatusendringer opprettet av saksbehandler.
+      - name: antall_kravlinje_s_av_bruker
+        description: Antall kravlinjestatusendringer opprettet av bruker.
+      - name: antall_auto_kravlinjer
+        description: Antall helautomatiske kravlinjer på kravhodet.
+      - name: antall_delauto_kravlinjer
+        description: Antall delautomatiske kravlinjer på kravhodet.
+      - name: antall_man_kravlinjer
+        description: Antall manuelle kravlinjer på kravhodet.
