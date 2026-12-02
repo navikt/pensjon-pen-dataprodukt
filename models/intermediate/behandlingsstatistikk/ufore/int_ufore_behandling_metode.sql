@@ -7,18 +7,14 @@
 }}
 
 with
-ref_sak_ufore as (
-    select sak_id from {{ ref('stg_t_sak') }}
-    where k_sak_t = 'UFOREP'
-),
 
-ref_kravhode as (
+ref_int_ufore_behandling_grunnlag as (
     select
         sak_id,
         kravhode_id,
         opprettet_av,
         dato_endret
-    from {{ ref('stg_t_kravhode') }}
+    from {{ ref('int_ufore_behandling_grunnlag') }}
 ),
 
 ref_kravlinje as (
@@ -60,12 +56,8 @@ kravlinje_s_ufore as (
     inner join ref_kravlinje kl
         on kls.kravlinje_id = kl.kravlinje_id
 
-    inner join ref_kravhode kh
+    inner join ref_int_ufore_behandling_grunnlag kh
         on kl.kravhode_id = kh.kravhode_id
-
-    -- Kun uføresaker
-    inner join ref_sak_ufore s
-        on kh.sak_id = s.sak_id
 
     {% if is_incremental() %}
         where exists (
@@ -165,7 +157,7 @@ krav_behandling_metoder as (
         end as behandling_metode
     from krav_behandling_av kba
 
-    inner join ref_kravhode kh
+    inner join ref_int_ufore_behandling_grunnlag kh
         on kba.kravhode_id = kh.kravhode_id
 )
 

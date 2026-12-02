@@ -20,7 +20,6 @@
 -- Ved rekjøring etter første leveranse bør 0 endres til max(sekvensnumer), slik at team Sak ikke trenger å reversere indexen sin
 -- kopi fra dvh-oppfolgin
 
-
 with
 
 ref_stg_t_person as (
@@ -40,6 +39,10 @@ ref_stg_t_sak as (
 
 ref_int_ufore_venter_kravinstans_forrige_enhet as (
     select * from {{ ref('int_ufore_venter_kravinstans_forrige_enhet') }}
+),
+
+ref_int_ufore_behandling_metode as (
+    select * from {{ ref('int_ufore_behandling_metode') }}
 ),
 
 ref_behandlingsstatistikk_grunnlag as (
@@ -108,17 +111,7 @@ sett_behandling_resultat_og_status as (
             when beh.k_krav_s = 'AVBRUTT' then 'AVBRUTT'
             when beh.k_krav_s = 'FERDIG' and beh.k_vedtak_s not in ('IVERKS', 'STOPPET', 'STOPPES', 'REAK', 'AVBR') then 'VENTER_VEDTAK'
             else beh.k_krav_s
-        end as behandling_status,
-        {{ beregn_behandling_metode(
-            k_krav_s='beh.k_krav_s',
-            ferdigbehandlet_tid='beh.ferdigbehandlet_tid',
-            opprettet_av_kode='beh.opprettet_av_kode',
-            attestert_av_kode='beh.attestert_av_kode',
-            endret_av_kode='beh.endret_av_kode',
-            k_krav_arsak_t='beh.k_krav_arsak_t',
-            k_krav_gjelder='beh.k_krav_gjelder',
-            k_behandling_t='beh.k_behandling_t'
-        ) }} as behandling_metode
+        end as behandling_status
     from ref_behandlingsstatistikk_grunnlag beh
 ),
 
@@ -135,12 +128,24 @@ sett_ansvarlig_enhet as (
             and beh.opprinnelig_ansvarlig_enhet like '42%'
 ),
 
+sett_behandling_metode as (
+    select
+        beh.*,
+        case
+            when beh.k_krav_gjelder in ('REGULERING', 'REVURD') then 'HELAUTO'
+            else coalesce(bm.behandling_metode, 'UKJENT')
+        end as behandling_metode
+    from sett_ansvarlig_enhet beh
+    left join ref_int_ufore_behandling_metode bm on beh.kravhode_id = bm.kravhode_id
+
+),
+
 join_fnr as (
     select
         beh.*,
         s.k_sak_t,
         person.fnr_fk
-    from sett_ansvarlig_enhet beh
+    from sett_behandling_metode beh
     left join ref_stg_t_sak s on beh.sak_id = s.sak_id
     left join ref_stg_t_person person on s.person_id = person.person_id
 ),
