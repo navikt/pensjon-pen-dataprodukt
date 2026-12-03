@@ -6,6 +6,7 @@
 {{
     config(
         materialized='incremental',
+        full_refresh=false
     )
 }}
 
