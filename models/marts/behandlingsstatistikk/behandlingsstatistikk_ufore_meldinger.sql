@@ -128,6 +128,8 @@ sett_ansvarlig_enhet as (
             and beh.opprinnelig_ansvarlig_enhet like '42%'
 ),
 
+-- Team sak definerer HELAUTO som BATCH, og trenger dette i behandling metode dimensjonen.
+-- Det er ønskelig å fjerne denne avhengighet og skille behandling metode fra konseptet "BATCH"
 sett_behandling_metode as (
     select
         beh.*,
@@ -140,12 +142,31 @@ sett_behandling_metode as (
 
 ),
 
+-- Datavarehus sin definisjon av utlandstilknytning
+sett_sak_utland as (
+    select
+        beh.*,
+        case
+            when
+                beh.k_krav_gjelder in (
+                    'EKSPORT', 'F_BH_BO_UTL', 'F_BH_KUN_UTL', 'F_BH_MED_UTL', 'MELLOMBH',
+                    'SLUTTBEH_KUN_UTL', 'SLUTT_BH_UTL', 'UTSEND_AVTALELAND'
+                )
+                or beh.ansvarlig_enhet in ('4475', '4476', '2101', '4803', '4862', '0001')
+                or beh.k_utlandstilknytning in ('UTLAND', 'UTLANDSTILSNITT')
+                then 'UTLAND'
+            else 'NASJONAL'
+        end as sak_utland
+    from sett_behandling_metode beh
+
+),
+
 join_fnr as (
     select
         beh.*,
         s.k_sak_t,
         person.fnr_fk
-    from sett_behandling_metode beh
+    from sett_sak_utland beh
     left join ref_stg_t_sak s on beh.sak_id = s.sak_id
     left join ref_stg_t_person person on s.person_id = person.person_id
 ),
@@ -171,7 +192,7 @@ nye_kolonnenavn as (
         dato_onsket_virk as forventetoppstart_tid,
         kjoretidspunkt,
         k_sak_t as sak_ytelse,
-        k_utlandstilknytning as sak_utland,
+        sak_utland,
         k_krav_gjelder as behandling_type,
         behandling_status,
         behandling_resultat,
