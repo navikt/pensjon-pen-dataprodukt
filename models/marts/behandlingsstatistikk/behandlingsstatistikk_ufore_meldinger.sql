@@ -116,7 +116,9 @@ sett_behandling_resultat_og_status as (
     from ref_behandlingsstatistikk_grunnlag beh
 ),
 
-sett_ansvarlig_enhet as (
+-- Vi fanger ikke opp enheten som sendte kravet til klageinstans
+-- Derfor har vi en egen historikk tabell som finner hvilken enhet kravet var registrert på før det ble sendt til klageinstans
+sett_ansvarlig_enhet_for_klage as (
     select
         beh.*,
         coalesce(forrige.forrige_ansvarlig_enhet, beh.opprinnelig_ansvarlig_enhet) as ansvarlig_enhet,
@@ -138,7 +140,7 @@ sett_behandling_metode as (
             when beh.k_krav_gjelder in ('REGULERING', 'REVURD') then 'HELAUTO'
             else coalesce(bm.behandling_metode, 'UKJENT')
         end as behandling_metode
-    from sett_ansvarlig_enhet beh
+    from sett_ansvarlig_enhet_for_klage beh
     left join ref_int_ufore_behandling_metode bm on beh.kravhode_id = bm.kravhode_id
 
 ),
