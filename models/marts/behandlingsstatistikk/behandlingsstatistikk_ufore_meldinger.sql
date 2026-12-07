@@ -137,7 +137,7 @@ sett_behandling_metode as (
     select
         beh.*,
         case
-            when beh.k_krav_gjelder in ('REGULERING', 'REVURD') then 'HELAUTO'
+            when bm.behandling_metode = 'AUTO' and beh.k_krav_gjelder in ('REGULERING', 'REVURD') then 'HELAUTO'
             else coalesce(bm.behandling_metode, 'UKJENT')
         end as behandling_metode
     from sett_ansvarlig_enhet_for_klage beh
