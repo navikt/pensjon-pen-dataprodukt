@@ -1,6 +1,6 @@
 {{
     config(
-        materialized='incremental',
+        materialized='table',
         incremental_strategy='merge',
         unique_key='kravhode_id',
     )

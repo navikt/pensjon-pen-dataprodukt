@@ -83,9 +83,9 @@ ref_behandlingsstatistikk_grunnlag as (
         {{ klassifiser_revisjonsfelt('opprettet_av') }} as opprettet_av_kode,
         {{ klassifiser_revisjonsfelt('attesterer') }} as attestert_av_kode
     from {{ ref('snapshot_int_ufore_behandling_grunnlag') }}
-    {% if is_incremental() %}
-        where kjoretidspunkt > (select coalesce(max(z.kjoretidspunkt), to_date('01.01.1900', 'DD.MM.YYYY')) from {{ this }} z)
-    {% endif %}
+    -- {% if is_incremental() %}
+    --     where kjoretidspunkt > (select coalesce(max(z.kjoretidspunkt), to_date('01.01.1900', 'DD.MM.YYYY')) from {{ this }} z)
+    -- {% endif %}
 ),
 
 sett_behandling_resultat_og_status as (
@@ -209,7 +209,7 @@ nye_kolonnenavn as (
         periode_fom as funksjonell_periode_fom,
         periode_tom as funksjonell_periode_tom,
         'PESYS' as fagsystem_navn,
-        '3' as fagsystem_versjon,
+        '4' as fagsystem_versjon,
         cast(systimestamp at time zone 'UTC' as timestamp(9)) as teknisk_tid -- brukes til last fra Oracle til BQ, vil skille seg fra kjoretidspunkt ved rekjøring
     from join_fnr
 ),
