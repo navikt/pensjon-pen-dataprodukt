@@ -1,0 +1,198 @@
+version: 2
+
+models:
+  - name: int_ufore_behandling_metode_v2
+    description: |
+      Inkrementell oppslagstabell med en rad per kravhode i
+      int_ufore_behandling_grunnlag. Ved inkrementell kjoring sammenlignes
+      grunnlagets dato_endret med lagret kravhode_dato_endret for samme kravhode_id.
+      Manglende kravhoder tas alltid med, uansett dato. Eksisterende kravhoder
+      beregnes paa nytt naar datoen er nyere, eller naar en tidligere NULL-dato
+      har faatt en verdi. Like datoer, to NULL-datoer, eldre datoer og endring
+      fra en verdi til NULL utloser ikke ny beregning.
+
+      Hele statushistorikken leses for hvert valgt kravhode. siste_dato_endret
+      gjelder statushistorikken og brukes ikke som vannmerke. kjoretidspunkt
+      er kun teknisk informasjon. Det brukes ikke et globalt vannmerke eller
+      et overlappsvindu. Parallelle kjoringer av modellen maa unngaas.
+
+      Forutsetter at kravhodets dato_endret oppdateres ved alle relevante
+      endringer i kravlinjer og statuser, og at barna er synlige naar kravhodet
+      beregnes. Endringer bare i barn eller sent synlige barn med uendret
+      kravhodedato fanges ikke automatisk opp.
+      Kjor periodisk med --vars '{ufore_metode_avstem_alle: true}' for aa beregne
+      alle kravhoder i grunnlaget paa nytt uten aa droppe tabellen.
+      Kravhoder som forsvinner fra grunnlaget, fjernes bare med --full-refresh.
+      Dersom en tidligere utgave av v2 allerede er bygget, maa den bygges med
+      --full-refresh for aa legge til kravhode_dato_endret foer inkrementell bruk.
+
+      Kravhoder uten linjer og linjer uten statuser inkluderes. Manglende
+      historikk gir null i tellingene og UKJENT naar ingen kjent metode kan
+      utledes. Eksisterende metodeprioritering beholdes naar noen linjer har
+      ukjent metode og andre har kjent metode. Oppretter er allerede maskert
+      i grunnlaget; BRUKER-FNR klassifiseres som BRUKER.
+      Ingen eksisterende konsumenter er koblet om til denne modellen.
+
+      For effektiv lesing boer indeksene paa kravlinje(kravhode_id),
+      kravlinje_s(kravlinje_id), grunnlagets kravhode_id og maaltabellens
+      kravhode_id vurderes mot faktisk eksekveringsplan.
+      unique_key oppretter ikke en indeks.
+    columns:
+      - name: kravhode_id
+        description: Unik oppslagsnokkel for kravhodet.
+        tests:
+          - unique
+          - not_null
+      - name: kravhode_opprettet_av
+        description: Oppretter fra grunnlaget, med numeriske brukeridentifikatorer maskert.
+      - name: kravhode_opprettet_av_kode
+        description: SYSTEM, SAKSBEH eller BRUKER, inkludert grunnlagets BRUKER-FNR.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['SYSTEM', 'SAKSBEH', 'BRUKER']
+      - name: antall_kravlinjer
+        description: Alle kravlinjer paa kravhodet, ogsaa de uten statuser.
+        tests:
+          - not_null
+      - name: antall_kravlinje_s_av_system
+        description: Antall statusrader opprettet av system.
+      - name: antall_kravlinje_s_av_saksbehandler
+        description: Antall statusrader opprettet av saksbehandler.
+      - name: antall_kravlinje_s_av_bruker
+        description: Antall statusrader opprettet av bruker.
+      - name: antall_auto_kravlinjer
+        description: Antall linjer klassifisert som AUTO.
+      - name: antall_delauto_kravlinjer
+        description: Antall linjer klassifisert som DEL_AUTO.
+      - name: antall_man_kravlinjer
+        description: Antall linjer klassifisert som MAN.
+      - name: behandling_metode
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['AUTO', 'DEL_AUTO', 'MAN', 'UKJENT']
+      - name: siste_dato_endret
+        description: Siste endringsdato i statushistorikken; NULL uten datert statushistorikk.
+      - name: kravhode_dato_endret
+        description: Grunnlagets dato_endret ved siste beregning, brukt som vannmerke per kravhode.
+      - name: kjoretidspunkt
+        description: Starttidspunkt i UTC for dbt-kjoringen som sist beregnet raden.
+        tests:
+          - not_null
+
+unit_tests:
+  - name: ufore_metode_v2_full_historikk_og_tomme_relasjoner
+    model: int_ufore_behandling_metode_v2
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - &kilde_kravhode
+        input: ref('int_ufore_behandling_grunnlag')
+        format: sql
+        rows: |
+          select 1 as kravhode_id, 'BATCH' as opprettet_av, timestamp '2026-12-09 11:00:00' as dato_endret from dual
+          union all select 2, 'BATCH', timestamp '2020-01-01 00:00:00' from dual
+          union all select 3, 'BATCH', timestamp '2020-01-01 00:00:00' from dual
+          union all select 4, 'Z12345', timestamp '2026-12-09 11:00:00' from dual
+          union all select 5, 'BATCH', cast(null as timestamp) from dual
+          union all select 6, 'BATCH', timestamp '2020-01-01 00:00:00' from dual
+          union all select 7, 'BATCH', cast(null as timestamp) from dual
+          union all select 8, 'BATCH', cast(null as timestamp) from dual
+          union all select 9, 'BRUKER-FNR', timestamp '2020-01-01 00:00:00' from dual
+      - &kilde_kravlinje
+        input: ref('stg_t_kravlinje')
+        format: sql
+        rows: |
+          select 11 as kravlinje_id, 1 as kravhode_id from dual
+          union all select 12, 1 from dual
+          union all select 31, 3 from dual
+          union all select 41, 4 from dual
+          union all select 51, 5 from dual
+          union all select 61, 6 from dual
+          union all select 91, 9 from dual
+      - &kilde_kravlinje_s
+        input: ref('stg_t_kravlinje_s')
+        format: sql
+        rows: |
+          select 111 as kravlinje_s_id, 11 as kravlinje_id, 'BATCH' as opprettet_av, timestamp '2020-01-01 00:00:00' as dato_endret from dual
+          union all select 112, 11, 'Z12345', timestamp '2026-12-09 11:00:00' from dual
+          union all select 121, 12, 'BATCH', timestamp '2020-01-01 00:00:00' from dual
+          union all select 311, 31, 'BATCH', timestamp '2026-12-09 12:00:00' from dual
+          union all select 511, 51, 'BATCH', timestamp '2020-01-01 00:00:00' from dual
+          union all select 611, 61, 'Z12345', timestamp '2020-01-01 00:00:00' from dual
+          union all select 911, 91, '00000000000', timestamp '2020-01-01 00:00:00' from dual
+    expect: &alle_kravhoder
+      rows:
+        - &kravhode_1
+          {kravhode_id: 1, antall_kravlinjer: 2, antall_kravlinje_s_av_system: 2, antall_kravlinje_s_av_saksbehandler: 1, antall_delauto_kravlinjer: 1, antall_auto_kravlinjer: 1, behandling_metode: DEL_AUTO}
+        - &kravhode_2
+          {kravhode_id: 2, antall_kravlinjer: 0, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 0, behandling_metode: UKJENT}
+        - {kravhode_id: 3, antall_kravlinjer: 1, antall_kravlinje_s_av_system: 1, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 1, behandling_metode: AUTO}
+        - &kravhode_4
+          {kravhode_id: 4, antall_kravlinjer: 1, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 0, behandling_metode: UKJENT}
+        - {kravhode_id: 5, antall_kravlinjer: 1, antall_kravlinje_s_av_system: 1, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 1, behandling_metode: AUTO}
+        - {kravhode_id: 6, antall_kravlinjer: 1, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 1, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 0, behandling_metode: MAN}
+        - &kravhode_7
+          {kravhode_id: 7, antall_kravlinjer: 0, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 0, behandling_metode: UKJENT}
+        - {kravhode_id: 8, antall_kravlinjer: 0, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 0, behandling_metode: UKJENT}
+        - &kravhode_9
+          {kravhode_id: 9, antall_kravlinjer: 1, antall_kravlinje_s_av_system: 0, antall_kravlinje_s_av_saksbehandler: 0, antall_delauto_kravlinjer: 0, antall_auto_kravlinjer: 1, behandling_metode: AUTO}
+
+  - name: ufore_metode_v2_vannmerke_per_kravhode
+    model: int_ufore_behandling_metode_v2
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        ufore_metode_avstem_alle: false
+    given: &inkrementelle_kilder
+      - *kilde_kravhode
+      - *kilde_kravlinje
+      - *kilde_kravlinje_s
+      - input: this
+        format: sql
+        rows: |
+          select 1 as kravhode_id, timestamp '2020-01-01 00:00:00' as kravhode_dato_endret from dual
+          union all select 3, timestamp '2020-01-01 00:00:00' from dual
+          union all select 4, cast(null as timestamp) from dual
+          union all select 5, cast(null as timestamp) from dual
+          union all select 6, timestamp '2030-01-01 00:00:00' from dual
+          union all select 8, timestamp '2020-01-01 00:00:00' from dual
+    expect:
+      rows:
+        - *kravhode_1
+        - *kravhode_2
+        - *kravhode_4
+        - *kravhode_7
+        - *kravhode_9
+
+  - name: ufore_metode_v2_avstemming_tar_med_uendrede_kravhoder
+    model: int_ufore_behandling_metode_v2
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        ufore_metode_avstem_alle: true
+    given: *inkrementelle_kilder
+    expect: *alle_kravhoder
+
+  - name: ufore_metode_v2_tom_maaltabell
+    model: int_ufore_behandling_metode_v2
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - *kilde_kravhode
+      - *kilde_kravlinje
+      - *kilde_kravlinje_s
+      - input: this
+        format: sql
+        rows: |
+          select
+              cast(null as number) as kravhode_id,
+              cast(null as timestamp) as kravhode_dato_endret
+          from dual
+          where 1 = 0
+    expect: *alle_kravhoder
