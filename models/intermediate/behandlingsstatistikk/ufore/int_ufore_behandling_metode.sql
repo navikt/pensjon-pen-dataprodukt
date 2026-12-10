@@ -1,6 +1,6 @@
 {{
     config(
-        materialized='table',
+        materialized='incremental',
         incremental_strategy='merge',
         unique_key='kravhode_id',
     )
@@ -8,9 +8,8 @@
 
 with
 
-ref_int_ufore_behandling_grunnlag as (
+ref_kravhode as (
     select
-        sak_id,
         kravhode_id,
         opprettet_av,
         dato_endret
@@ -25,72 +24,67 @@ ref_kravlinje as (
 ),
 
 ref_kravlinje_s as (
-    select * from {{ ref('stg_t_kravlinje_s') }}
+    select
+        kravlinje_s_id,
+        kravlinje_id,
+        opprettet_av,
+        dato_endret
+    from {{ ref('stg_t_kravlinje_s') }}
 ),
 
-{% if is_incremental() %}
-    vannmerke as (
-        select coalesce(max(siste_dato_endret), timestamp '1900-01-01 00:00:00') as tidsstempel
-        from {{ this }}
-    ),
+valgte_kravhoder as (
+    select
+        kh.kravhode_id,
+        kh.opprettet_av,
+        kh.dato_endret as kravhode_dato_endret
+    from ref_kravhode kh
+    {% if is_incremental() and not avstem_alle %}
+        left join {{ this }} eksisterende
+            on kh.kravhode_id = eksisterende.kravhode_id
+        where
+            eksisterende.kravhode_id is null
+            or kh.dato_endret > eksisterende.kravhode_dato_endret
+            or (
+                kh.dato_endret is not null
+                and eksisterende.kravhode_dato_endret is null
+            )
+    {% endif %}
+),
 
-    endrede_kravhoder as (
-        select kl.kravhode_id
-        from ref_kravlinje_s kls
-        inner join ref_kravlinje kl
-            on kls.kravlinje_id = kl.kravlinje_id
-        where kls.dato_endret >= (select v.tidsstempel from vannmerke v)
-    ),
-{% endif %}
-
-kravlinje_s_ufore as (
+valgte_kravlinjer as (
     select
         kl.kravhode_id,
-        kls.kravlinje_id,
-        kls.opprettet_av,
-        kls.dato_endret,
-        {{ opprettet_av_kode('kls.opprettet_av') }} as opprettet_av_kode
-
-    from ref_kravlinje_s kls
-
-    inner join ref_kravlinje kl
-        on kls.kravlinje_id = kl.kravlinje_id
-
-    inner join ref_int_ufore_behandling_grunnlag kh
+        kl.kravlinje_id
+    from ref_kravlinje kl
+    inner join valgte_kravhoder kh
         on kl.kravhode_id = kh.kravhode_id
-
-    {% if is_incremental() %}
-        where exists (
-            select 1
-            from endrede_kravhoder ekh
-            where ekh.kravhode_id = kl.kravhode_id
-        )
-    {% endif %}
-
 ),
 
-kravlinje_s_opprettet_av as (
+kravlinje_s_klassifisert as (
+    select
+        kl.kravhode_id,
+        kl.kravlinje_id,
+        kls.dato_endret,
+        kls.kravlinje_s_id,
+        {{ opprettet_av_kode('kls.opprettet_av') }} as opprettet_av_kode
+    from valgte_kravlinjer kl
+    left join ref_kravlinje_s kls
+        on kl.kravlinje_id = kls.kravlinje_id
+),
+
+kravlinje_tellinger as (
     select
         kravhode_id,
         kravlinje_id,
         max(dato_endret) as siste_dato_endret,
-        count(
-            case when opprettet_av_kode = 'SYSTEM' then 1 end
-        ) as antall_av_system,
-        count(
-            case when opprettet_av_kode = 'SAKSBEH' then 1 end
-        ) as antall_av_saksbehandler,
-        count(
-            case when opprettet_av_kode = 'BRUKER' then 1 end
-        ) as antall_av_bruker
-    from kravlinje_s_ufore
-
-    group by
-        kravhode_id,
-        kravlinje_id
+        count(case when kravlinje_s_id is not null and opprettet_av_kode = 'SYSTEM' then 1 end) as antall_av_system,
+        count(case when kravlinje_s_id is not null and opprettet_av_kode = 'SAKSBEH' then 1 end) as antall_av_saksbehandler,
+        count(case when kravlinje_s_id is not null and opprettet_av_kode = 'BRUKER' then 1 end) as antall_av_bruker
+    from kravlinje_s_klassifisert
+    group by kravhode_id, kravlinje_id
 ),
 
-kravlinje_behandling_metode as (
+kravlinje_metode as (
     select
         kravhode_id,
         kravlinje_id,
@@ -99,72 +93,41 @@ kravlinje_behandling_metode as (
         antall_av_saksbehandler,
         antall_av_bruker,
         case
-            when antall_av_system > 0 and antall_av_saksbehandler > 0
-                then 'DEL_AUTO'
-            when antall_av_system > 0
-                then 'AUTO'
-            when antall_av_saksbehandler > 0
-                then 'MAN'
-            when antall_av_system = 0 and antall_av_saksbehandler = 0 and antall_av_bruker > 0
-                then 'AUTO'
-        end as behandling_metode
-
-    from kravlinje_s_opprettet_av
-
-),
-
-
-krav_behandling_av as (
-    select
-        kravhode_id,
-        max(siste_dato_endret) as siste_dato_endret,
-        count(kravlinje_id) as antall_kravlinjer,
-        sum(antall_av_system) as antall_kravlinje_s_av_system,
-        sum(antall_av_saksbehandler) as antall_kravlinje_s_av_saksbehandler,
-        sum(antall_av_bruker) as antall_kravlinje_s_av_bruker,
-        count(case when behandling_metode = 'AUTO' then 1 end) as antall_auto_kravlinjer,
-        count(case when behandling_metode = 'DEL_AUTO' then 1 end) as antall_delauto_kravlinjer,
-        count(case when behandling_metode = 'MAN' then 1 end) as antall_man_kravlinjer
-
-    from kravlinje_behandling_metode
-
-    group by kravhode_id
-),
-
-krav_behandling_metoder as (
-    select
-        kba.kravhode_id,
-        kba.siste_dato_endret,
-        kh.opprettet_av as kravhode_opprettet_av,
-        {{ opprettet_av_kode('kh.opprettet_av') }} as kravhode_opprettet_av_kode,
-        kba.antall_kravlinjer,
-        kba.antall_kravlinje_s_av_system,
-        kba.antall_kravlinje_s_av_saksbehandler,
-        kba.antall_kravlinje_s_av_bruker,
-        kba.antall_auto_kravlinjer,
-        kba.antall_delauto_kravlinjer,
-        kba.antall_man_kravlinjer,
-        case
-            when kba.antall_delauto_kravlinjer > 0
-                then 'DEL_AUTO'
-            when kba.antall_auto_kravlinjer > 0 and kba.antall_man_kravlinjer > 0
-                then 'DEL_AUTO'
-            when kba.antall_auto_kravlinjer > 0 and kba.antall_man_kravlinjer = 0
-                then 'AUTO'
-            when kba.antall_man_kravlinjer > 0 and kba.antall_auto_kravlinjer = 0
-                then 'MAN'
+            when antall_av_system > 0 and antall_av_saksbehandler > 0 then 'DEL_AUTO'
+            when antall_av_system > 0 then 'AUTO'
+            when antall_av_saksbehandler > 0 then 'MAN'
+            when antall_av_bruker > 0 then 'AUTO'
             else 'UKJENT'
         end as behandling_metode
-    from krav_behandling_av kba
+    from kravlinje_tellinger
+),
 
-    inner join ref_int_ufore_behandling_grunnlag kh
-        on kba.kravhode_id = kh.kravhode_id
+kravhode_tellinger as (
+    select
+        kh.kravhode_id,
+        kh.opprettet_av,
+        kh.kravhode_dato_endret,
+        count(kl.kravlinje_id) as antall_kravlinjer,
+        coalesce(sum(kl.antall_av_system), 0) as antall_kravlinje_s_av_system,
+        coalesce(sum(kl.antall_av_saksbehandler), 0) as antall_kravlinje_s_av_saksbehandler,
+        coalesce(sum(kl.antall_av_bruker), 0) as antall_kravlinje_s_av_bruker,
+        count(case when kl.behandling_metode = 'AUTO' then 1 end) as antall_auto_kravlinjer,
+        count(case when kl.behandling_metode = 'DEL_AUTO' then 1 end) as antall_delauto_kravlinjer,
+        count(case when kl.behandling_metode = 'MAN' then 1 end) as antall_man_kravlinjer,
+        max(kl.siste_dato_endret) as siste_dato_endret
+    from valgte_kravhoder kh
+    left join kravlinje_metode kl
+        on kh.kravhode_id = kl.kravhode_id
+    group by kh.kravhode_id, kh.opprettet_av, kh.kravhode_dato_endret
 )
 
 select
     kravhode_id,
-    kravhode_opprettet_av,
-    kravhode_opprettet_av_kode,
+    opprettet_av as kravhode_opprettet_av,
+    case
+        when opprettet_av = 'BRUKER-FNR' then 'BRUKER'
+        else {{ opprettet_av_kode('opprettet_av') }}
+    end as kravhode_opprettet_av_kode,
     antall_kravlinjer,
     antall_kravlinje_s_av_system,
     antall_kravlinje_s_av_saksbehandler,
@@ -172,8 +135,14 @@ select
     antall_auto_kravlinjer,
     antall_delauto_kravlinjer,
     antall_man_kravlinjer,
-    behandling_metode,
+    case
+        when antall_delauto_kravlinjer > 0 then 'DEL_AUTO'
+        when antall_auto_kravlinjer > 0 and antall_man_kravlinjer > 0 then 'DEL_AUTO'
+        when antall_auto_kravlinjer > 0 then 'AUTO'
+        when antall_man_kravlinjer > 0 then 'MAN'
+        else 'UKJENT'
+    end as behandling_metode,
     siste_dato_endret,
+    kravhode_dato_endret,
     cast(systimestamp at time zone 'UTC' as timestamp(9)) as kjoretidspunkt
-
-from krav_behandling_metoder
+from kravhode_tellinger
